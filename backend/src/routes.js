@@ -81,7 +81,7 @@ const recordAiTool = (authInfo, name, args, result) => {
 // ---------- health ----------
 router.get('/health', (_req, res) => {
   const books = db.prepare('SELECT COUNT(*) n FROM books').get().n;
-  res.json({ status: 'ok', service: 'elibrary-ai', phase: 2, books });
+  res.json({ status: 'ok', service: 'elibrary-ai', phase: 3, books });
 });
 
 // ---------- auth ----------
@@ -359,7 +359,7 @@ router.delete('/admin/books/:id', auth(), adminOnly, (req, res) => {
 router.get('/ai/architecture', (_req, res) => {
   res.json({
     status: 'active',
-    phase: 2,
+    phase: 3,
     pattern: 'Embedded catalog agent dispatching server-side tools against the shared database',
     endpoint: 'POST /api/ai/chat  { message } or { confirmationToken }',
     tools: [
@@ -369,13 +369,14 @@ router.get('/ai/architecture', (_req, res) => {
       { name: 'recommend_books', description: 'Recommend books from the catalog based on stated interests' },
       { name: 'save_to_library', description: 'Save a book to My Library (requires explicit user confirmation)' },
     ],
-    provider: 'Built-in catalog assistant; an external model provider can be configured later',
+    provider: 'Built-in catalog assistant using the shared database',
     safety: ['Tools run server-side under the caller\'s JWT', 'save_to_library requires a signed confirmation token', 'Every tool call is logged in ai_tool_logs'],
   });
 });
 
 router.post('/ai/chat', auth(), (req, res) => {
-  const { message, confirmationToken } = req.body || {};
+  const requestBody = req.body || {};
+  const { message, confirmationToken } = requestBody;
   if (typeof confirmationToken === 'string' && confirmationToken) {
     let confirmation;
     try { confirmation = jwt.verify(confirmationToken, JWT_SECRET); }
@@ -395,13 +396,28 @@ router.post('/ai/chat', auth(), (req, res) => {
 
   const prompt = message.trim();
   const normalized = prompt.toLowerCase();
-  const booksInPrompt = () => db.prepare('SELECT * FROM books ORDER BY length(title) DESC').all()
-    .filter((book) => {
+  const contextIds = Array.isArray(requestBody.contextBookIds)
+    ? [...new Set(requestBody.contextBookIds.filter((id) => Number.isSafeInteger(id) && id > 0))].slice(0, 6)
+    : [];
+  const contextBooks = contextIds.length
+    ? db.prepare(`SELECT * FROM books WHERE id IN (${contextIds.map(() => '?').join(',')})`).all(...contextIds)
+      .sort((a, b) => contextIds.indexOf(a.id) - contextIds.indexOf(b.id))
+    : [];
+  const booksInPrompt = () => {
+    const seenTitles = new Set();
+    return db.prepare('SELECT * FROM books ORDER BY length(title) DESC').all().filter((book) => {
       const baseTitle = book.title.split(/[;:]/)[0].trim().toLowerCase();
-      return normalized.includes(book.title.toLowerCase()) || normalized.includes(baseTitle);
+      if ((!normalized.includes(book.title.toLowerCase()) && !normalized.includes(baseTitle)) || seenTitles.has(baseTitle))
+        return false;
+      seenTitles.add(baseTitle);
+      return true;
     });
+  };
   const findBook = (text) => booksInPrompt().find((book) => text.includes(book.title.toLowerCase())
     || text.includes(book.title.split(/[;:]/)[0].trim().toLowerCase()));
+  const contextReference = contextBooks.length && /\b(it|that|them|those|these|first|second|former|latter|more|compare|which one)\b/.test(normalized)
+    ? (/\b(second|latter)\b/.test(normalized) ? contextBooks[1] : contextBooks[0])
+    : null;
   const searchBooks = (query) => {
     const terms = query.toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length > 2);
     if (!terms.length) return [];
@@ -410,49 +426,69 @@ router.post('/ai/chat', auth(), (req, res) => {
     return db.prepare(`SELECT * FROM books WHERE ${predicates.join(' OR ')} ORDER BY title LIMIT 6`).all(...params);
   };
   let toolName, args, results = [], reply, pendingAction;
+  let toolCalls = [];
   const exactBook = findBook(normalized);
 
   if (/\b(compare|difference|vs\.?|versus)\b/.test(normalized)) {
     toolName = 'compare_books';
     results = booksInPrompt().slice(0, 4);
+    if (results.length < 2) results = contextBooks.slice(0, 4);
     args = { titles: results.map((book) => book.title) };
     reply = results.length >= 2
       ? `Here are ${results.length} books from the catalog to compare.`
       : 'Name two catalog titles you would like me to compare.';
   } else if (/\b(save|add|put)\b/.test(normalized) && /\b(library|reading list|shelf)\b/.test(normalized)) {
     toolName = 'save_to_library';
-    args = { requestedTitle: exactBook?.title || null };
-    if (!exactBook) reply = 'Tell me the exact title you want to add to your library.';
+    const bookToSave = exactBook || contextReference;
+    args = { requestedTitle: bookToSave?.title || null };
+    if (!bookToSave) reply = 'Tell me the exact title you want to add to your library.';
     else if (req.auth.role === 'guest') reply = 'Please register or log in to save books to your library.';
     else {
       pendingAction = {
         type: 'save_to_library',
-        book: bookRow(exactBook),
+        book: bookRow(bookToSave),
         confirmationToken: jwt.sign(
-          { sub: req.auth.sub, purpose: 'save-to-library', bookId: exactBook.id },
+          { sub: req.auth.sub, purpose: 'save-to-library', bookId: bookToSave.id },
           JWT_SECRET,
           { expiresIn: '5m' },
         ),
       };
-      reply = `I found “${exactBook.title}”. Confirm below if you want to save it to your library.`;
+      reply = `I found “${bookToSave.title}”. Confirm below if you want to save it to your library.`;
     }
   } else if (/\b(recommend|suggest|similar|what should i read)\b/.test(normalized)) {
-    toolName = 'recommend_books';
+    toolName = 'search_books';
     const category = db.prepare('SELECT category FROM books GROUP BY category').all()
       .map((row) => row.category).find((name) => normalized.includes(name.toLowerCase())
         || (name === 'Science Fiction' && /\b(sci[\s-]?fi|scifi)\b/.test(normalized)));
-    args = { category: category || null };
-    results = category
+    const query = category || prompt;
+    args = { query, category: category || null };
+    const candidates = category
       ? db.prepare('SELECT * FROM books WHERE category = ? ORDER BY title LIMIT 6').all(category)
-      : db.prepare('SELECT * FROM books ORDER BY title LIMIT 6').all();
+      : searchBooks(query);
+    const candidateBooks = candidates.length
+      ? candidates
+      : category
+        ? db.prepare('SELECT * FROM books WHERE category = ? ORDER BY title LIMIT 6').all(category)
+        : db.prepare('SELECT * FROM books ORDER BY title LIMIT 6').all();
+    const ids = candidateBooks.slice(0, 6).map((book) => book.id);
+    toolCalls = ['search_books', 'get_book_details'];
+    recordAiTool(req.auth, 'search_books', args, { bookIds: ids });
+    const detailRows = ids.length
+      ? db.prepare(`SELECT * FROM books WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids)
+      : [];
+    const detailsById = new Map(detailRows.map((book) => [book.id, book]));
+    results = ids.map((id) => detailsById.get(id)).filter(Boolean);
+    recordAiTool(req.auth, 'get_book_details', { bookIds: ids }, { bookIds: results.map((book) => book.id) });
+    toolName = 'recommend_books';
     reply = category
       ? `Here are some ${category} titles from the catalog.`
       : 'Here are a few books from the catalog to get you started.';
-  } else if (exactBook) {
+  } else if (exactBook || contextReference) {
+    const book = exactBook || contextReference;
     toolName = 'get_book_details';
-    args = { title: exactBook.title };
-    results = [exactBook];
-    reply = `${exactBook.title} by ${exactBook.author}: ${exactBook.description || 'No description is available yet.'}`;
+    args = { title: book.title };
+    results = [book];
+    reply = `${book.title} by ${book.author}: ${book.description || 'No description is available yet.'}`;
   } else {
     toolName = 'search_books';
     args = { query: prompt };
@@ -463,8 +499,11 @@ router.post('/ai/chat', auth(), (req, res) => {
   }
 
   const publicBooks = results.map(bookRow);
-  recordAiTool(req.auth, toolName, args, { reply, bookIds: results.map((book) => book.id), pending: Boolean(pendingAction) });
-  res.json({ reply, toolCalls: [toolName], books: publicBooks, ...(pendingAction ? { pendingAction } : {}) });
+  if (toolCalls.length === 0) {
+    toolCalls = [toolName];
+    recordAiTool(req.auth, toolName, args, { reply, bookIds: results.map((book) => book.id), pending: Boolean(pendingAction) });
+  }
+  res.json({ reply, toolCalls, books: publicBooks, ...(pendingAction ? { pendingAction } : {}) });
 });
 
 module.exports = router;

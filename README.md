@@ -1,7 +1,7 @@
-# E-Library AI — Phase 2 Foundation
+# E-Library AI — Phase 3 Final Examination
 
 IPT102 Final Practical Examination · University of Batangas
-Integrated Web + Android digital library with a shared REST backend, admin book management, and a catalog-tool assistant.
+Integrated Web + Android digital library with a shared REST backend, admin analytics, and a database-backed catalog assistant.
 
 ```
 elibrary-ai/
@@ -21,11 +21,11 @@ npm test          # backend API tests
 npm start         # http://localhost:3000
 ```
 Open http://localhost:3000 → Register, Log in, or **Continue as Guest**.
-Default admin (change for production): `admin@elibrary.local` / `Admin@12345` (env: `ADMIN_EMAIL`, `ADMIN_PASSWORD`).
+Development admin: `admin@elibrary.local` / `Admin@12345`. Production startup requires `ADMIN_PASSWORD`; seeded default passwords are rotated when a production password is supplied (env: `ADMIN_EMAIL`, `ADMIN_PASSWORD`).
 
-Env vars: `PORT`, `JWT_SECRET` (required when `NODE_ENV=production`), `DB_PATH`.
+Env vars: `PORT`, `JWT_SECRET` and a non-default `ADMIN_PASSWORD` (both required when `NODE_ENV=production`), `ADMIN_EMAIL`, `DB_PATH`.
 
-Docker: `docker build -t elibrary-ai . && docker run -p 3000:3000 -e JWT_SECRET=change-me -v elib:/data elibrary-ai`
+Docker: `docker build -t elibrary-ai . && docker run -p 3000:3000 -e JWT_SECRET=replace-this-secret -e ADMIN_PASSWORD=replace-this-with-a-strong-password -v elib:/data elibrary-ai`
 
 ## 2. Run the Android app
 
@@ -36,28 +36,28 @@ Docker: `docker build -t elibrary-ai . && docker run -p 3000:3000 -e JWT_SECRET=
    - Run `npm run android:sync` after changing the web UI or API configuration, then rebuild/reinstall the Android app.
 4. **Build → Build APK(s)** creates the debug APK at `android/app/build/outputs/apk/debug/app-debug.apk`.
 
-## 3. Phase 2 functionality
+## 3. Phase 3 functionality
 
 - Web and Android reuse one Capacitor-compatible UI and call the same Express API, so accounts, catalog, favorites, library, and download tracking use one SQLite database.
 - Admins can add, edit, and delete catalog entries from the web admin dashboard. API routes validate input and enforce admin roles.
-- The embedded catalog assistant searches, looks up, compares, and recommends real catalog entries. Saving a book requires a signed, short-lived confirmation token. Tool calls are written to `ai_tool_logs`.
+- The catalog is seeded with 250 unique English public-domain titles from Project Gutenberg; the metadata is bundled locally and needs no runtime catalog service.
+- The embedded assistant searches, looks up, compares, and recommends real catalog entries. Recommendations chain `search_books` into `get_book_details`; follow-up prompts can refer to books in the preceding response. Saving a book requires a signed, short-lived confirmation token. Tool calls are written to `ai_tool_logs`.
 - The assistant currently uses built-in catalog tools and simple intent matching; an external generative AI model is **not configured** and would require a server-side provider key.
-- The seeded catalog has 20 sample public-domain books; admins can manage titles through the dashboard.
+- Guest and registered-user download quotas are enforced by the backend; repeat downloads of an already counted title do not consume another quota slot.
+- GitHub Actions runs backend tests and builds/uploads a debug Android APK for pushes and pull requests.
 
-The Render free instance has no persistent disk. SQLite data on that instance may reset after restarts or redeploys; use persistent storage or migrate databases before relying on hosted accounts and user data.
+The configured Render deployment is `https://e-read-ai.onrender.com`. At the time of this phase, its health endpoint still reports Phase 2 with 20 books, so the Phase 3 workspace changes have not yet been deployed. Its free instance has no persistent disk; SQLite data may reset after restarts or redeploys. Use persistent storage or migrate databases before relying on hosted accounts and user data.
 
-## 4. Phase 1 checklist (from the exam sheet)
+## 4. Examination checklist
 
 | Requirement | Status |
 |---|---|
-| Android app | ✅ Capacitor app reusing the web UI: auth, dashboard, catalog, library, and catalog assistant |
-| Web app | ✅ Responsive SPA served by the backend |
-| Guest access | ✅ `POST /api/auth/guest` (5-download cap) |
-| Registration / login / logout | ✅ bcrypt + JWT, validated input |
-| Basic dashboard navigation | ✅ web and Android |
-| Shared backend connection | ✅ both platforms call the same REST API |
-| Initial database structure | ✅ 7 tables, see docs |
-| Embedded catalog assistant | ✅ `POST /api/ai/chat` uses database tools; no external model configured |
-| GitHub repository | ▶ `git init && git add . && git commit` then push |
-
-Also included: backend-enforced download limits, favorites, My Library, admin analytics, and CRUD catalog controls.
+| Android and web auth / guest mode | ✅ Shared Capacitor UI and REST API |
+| Catalog, search, details, downloads | ✅ 250+ locally seeded public-domain titles |
+| Download restrictions | ✅ Five guest and ten registered-user downloads, backend-enforced |
+| My Library, favorites, synchronization | ✅ Account-backed shared database |
+| Embedded catalog assistant | ✅ Database tools, chained recommendations, contextual follow-ups, confirmed saves |
+| Admin dashboard and analytics | ✅ Admin-only metrics and catalog management |
+| Docker and GitHub Actions | ✅ Container definition and backend/Android CI |
+| Cloud website | ⚠️ Render site exists, but currently serves the Phase 2 / 20-book build; Phase 3 still needs deployment |
+| Installable Android APK | ✅ GitHub Actions is configured to build and upload an `app-debug-apk` artifact |

@@ -19,7 +19,7 @@ const call = async (path, { method = 'GET', body, token } = {}) => {
 test('health + seeded catalog', async () => {
   const r = await call('/health');
   assert.equal(r.status, 200);
-  assert.ok(r.data.books >= 20);
+  assert.ok(r.data.books >= 200);
 });
 
 test('register, duplicate, login, me, logout', async () => {
@@ -140,12 +140,35 @@ test('catalog assistant searches, compares, and saves only after signed confirma
     body: { fullName: 'AI User', email: 'ai@example.com', password: 'Passw0rd1' },
   });
   const token = registered.data.token;
+  assert.equal((await call('/ai/chat', { method: 'POST', token, body: {} })).status, 400);
   const recommendation = await call('/ai/chat', {
     method: 'POST', token, body: { message: 'Recommend philosophy books' },
   });
   assert.equal(recommendation.status, 200);
-  assert.equal(recommendation.data.toolCalls[0], 'recommend_books');
+  assert.deepEqual(recommendation.data.toolCalls, ['search_books', 'get_book_details']);
   assert.ok(recommendation.data.books.length > 0);
+  assert.ok(recommendation.data.books.every((book) => book.category === 'Philosophy'));
+
+  const contextualComparison = await call('/ai/chat', {
+    method: 'POST',
+    token,
+    body: {
+      message: 'Compare the first two',
+      contextBookIds: recommendation.data.books.slice(0, 2).map((book) => book.id),
+    },
+  });
+  assert.equal(contextualComparison.data.toolCalls[0], 'compare_books');
+  assert.deepEqual(
+    contextualComparison.data.books.map((book) => book.id),
+    recommendation.data.books.slice(0, 2).map((book) => book.id),
+  );
+  const contextualDetail = await call('/ai/chat', {
+    method: 'POST',
+    token,
+    body: { message: 'Tell me more about the second one', contextBookIds: contextualComparison.data.books.map((book) => book.id) },
+  });
+  assert.equal(contextualDetail.data.toolCalls[0], 'get_book_details');
+  assert.equal(contextualDetail.data.books[0].id, recommendation.data.books[1].id);
 
   const sciFi = await call('/ai/chat', {
     method: 'POST', token, body: { message: 'Recommend classic sci-fi books' },

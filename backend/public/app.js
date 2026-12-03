@@ -308,7 +308,12 @@
       const submit = document.querySelector('#aiForm button[type="submit"]');
       input.disabled = true; submit.disabled = true;
       try {
-        const result = await api('/ai/chat', { method: 'POST', body: { message: message.trim() } });
+        const previousBooks = [...state.aiMessages].reverse()
+          .find((entry) => entry.role === 'assistant' && entry.books?.length)?.books || [];
+        const result = await api('/ai/chat', {
+          method: 'POST',
+          body: { message: message.trim(), contextBookIds: previousBooks.map((book) => book.id) },
+        });
         state.aiMessages.push({
           role: 'assistant', text: result.reply, toolCalls: result.toolCalls,
           books: result.books, pendingAction: result.pendingAction,

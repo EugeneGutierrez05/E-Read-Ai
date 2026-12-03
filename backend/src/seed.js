@@ -1,7 +1,13 @@
-// Phase 1 sample catalog: public-domain works hosted by Project Gutenberg (legally downloadable).
-// Phase 2 will extend this to 200+ unique books (see docs/PHASE1_TECHNICAL_DOCUMENTATION.md).
+// Public-domain works hosted by Project Gutenberg (legally downloadable).
 const db = require('./db');
 const bcrypt = require('bcryptjs');
+const catalog = require('./catalog.json');
+const DEFAULT_ADMIN_PASSWORD = 'Admin@12345';
+
+if (process.env.NODE_ENV === 'production'
+  && (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD === DEFAULT_ADMIN_PASSWORD)) {
+  throw new Error('Set ADMIN_PASSWORD to a non-default value before starting in production');
+}
 
 const G = (id) => `https://www.gutenberg.org/ebooks/${id}`;
 const C = (id) => `https://www.gutenberg.org/cache/epub/${id}/pg${id}.cover.medium.jpg`;
@@ -36,13 +42,23 @@ const insert = db.prepare(`INSERT OR IGNORE INTO books
 function seed() {
   const tx = db.transaction(() => {
     for (const [t, a, c, id, y, d] of books) insert.run(t, a, c, d, C(id), G(id), y);
+    for (const book of catalog) {
+      insert.run(book.title, book.author, book.category, book.description, null, book.downloadUrl, book.year);
+    }
     // Default administrator (CHANGE THE PASSWORD via env in production)
     const adminEmail = process.env.ADMIN_EMAIL || 'admin@elibrary.local';
-    const adminPass = process.env.ADMIN_PASSWORD || 'Admin@12345';
+    const adminPass = process.env.ADMIN_PASSWORD || DEFAULT_ADMIN_PASSWORD;
     const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(adminEmail);
     if (!exists) {
       db.prepare('INSERT INTO users (full_name,email,password_hash,role) VALUES (?,?,?,?)')
         .run('Library Administrator', adminEmail, bcrypt.hashSync(adminPass, 10), 'admin');
+    }
+    if (process.env.NODE_ENV === 'production') {
+      const defaultAdmins = db.prepare("SELECT id,password_hash FROM users WHERE role='admin'").all()
+        .filter((admin) => bcrypt.compareSync(DEFAULT_ADMIN_PASSWORD, admin.password_hash));
+      const rotatePassword = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?');
+      for (const admin of defaultAdmins)
+        rotatePassword.run(bcrypt.hashSync(adminPass, 10), admin.id);
     }
   });
   tx();
