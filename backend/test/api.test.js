@@ -1,4 +1,7 @@
+process.env.NODE_ENV = 'test';
 process.env.DB_PATH = require('path').join(require('os').tmpdir(), `elib-test-${Date.now()}.db`);
+process.env.ADMIN_EMAIL = 'admin@elibrary.local';
+process.env.ADMIN_PASSWORD = 'Admin@12345';
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const app = require('../src/server');

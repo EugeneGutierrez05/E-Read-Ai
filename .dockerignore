@@ -1,0 +1,12 @@
+.git
+.github
+node_modules
+**/node_modules
+backend/.env
+backend/.env.*
+backend/data
+android
+**/build
+*.db
+*.db-shm
+*.db-wal
