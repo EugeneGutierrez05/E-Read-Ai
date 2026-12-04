@@ -3,6 +3,7 @@ const { createClient } = require('@supabase/supabase-js');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
+const coverSvg = require('./cover-art');
 
 const supabaseUrl = process.env.SUPABASE_URL;
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -143,20 +144,6 @@ async function recordAiTool(authInfo, name, args, result) {
     arguments: args,
     result,
   }));
-}
-
-function coverSvg(book) {
-  const escapeXml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;',
-  })[char]);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600" viewBox="0 0 400 600">
-    <defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#658c80"/><stop offset="1" stop-color="#354c5c"/></linearGradient></defs>
-    <rect width="400" height="600" rx="18" fill="url(#g)"/><rect x="24" y="24" width="352" height="552" rx="12" fill="none" stroke="#f5e5c5" stroke-width="2"/>
-    <circle cx="200" cy="210" r="92" fill="none" stroke="#f0d6a0" stroke-width="8"/><path d="M200 118v184m-92-92h184" stroke="#f0d6a0" stroke-width="7"/>
-    <text x="200" y="420" fill="#fff8e9" font-family="Georgia,serif" font-size="25" text-anchor="middle">${escapeXml(book.title)}</text>
-    <text x="200" y="510" fill="#f4e5c8" font-family="Arial,sans-serif" font-size="17" text-anchor="middle">${escapeXml(book.author)}</text>
-    <text x="200" y="550" fill="#f2d99f" font-family="Arial,sans-serif" font-size="13" text-anchor="middle">${escapeXml(book.category.toUpperCase())}</text>
-  </svg>`;
 }
 
 router.get('/health', asyncRoute(async (_req, res) => {
